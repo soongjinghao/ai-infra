@@ -1,0 +1,2 @@
+TorchInductor：PyTorch → 计算图捕获 → 图优化与算子融合 → Triton Kernel 生成 → Autotuning
+pytorch官方的实现

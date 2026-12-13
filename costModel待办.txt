@@ -1,0 +1,100 @@
+1.训练数据的要求：数据的分布应该是多种算子，并且每种算子需要不同的实现候选，应为在我们的场景下我们需要的是从多个候选里面找性能更好的。然后还需要获取每个候选的真实硬件测试时间，以及中间的IR。所以我们需要确定好我们模型的预测指标是什么？
+2.特征的获取：获得IR的cfg和dfg，然后设计每个节点的特征。数值类型可以直接复制，类别类型使用独热编码.
+3.模型的建立：暂定的是GNN，然后我需要最里面进行一定的改进，使得模型能更加的适应我的数据集。现有基于 ML 的预测方法具有一定前景，但它们需要大量特征工程，才能为模型提供足够的输入特征。然后具体怎么改进可以看看triton的编译链，就是不单单只加入ttir，还可以加入一些其它的运行中间产物，这就是一种层次化训练。所以训练和推理部分就会有点不一样，就是在训练过程中，可以使用各个阶段真实的特征，然后在推理过程中，每个阶段使用不同的阶段模型预测出来的特征。
+4.性能评价：既需要训练数据里面有的算子的不同实现，还需要其它未知的算子。明确评价指标，tpuGraph里面使用的是肯德尔秩相关系数，top-k error。
+5背景：基于搜索的自动调优技术能够生成性能接近最优的代码。然而，与传统的基于启发式规则的编译器相比，自动调优通常需要投入大量资源才能找到高质量候选方案。因此，许多方法开发了学习型代价模型，以加速自动调优过程
+
+
+调查：triton还有什么中间的运行产物嘛；确定好我们真正需要预测的信息：计算资源、内存使用、指令统计。实际执行周期。实际访存带宽。Cube / Vector 利用率。Memory Stall。实际硬件性能计数器。局限性：部分 Profiling 指标本身就是通过执行时间计算出来的。
+
+1先找清楚triton的整个编译过程，里面有没有什么编译分中间产物，
+2然后再找一个合适的profiling工具，比如说msprof，看看profiling里面的信息到底有什么
+3节点的特征设计，边的特征设计，邻接矩阵
+4.可以尝试多种GNN模型，使用相同的 GNN 结构（例如相同的嵌入维度和层数），但采用不同类型的 GNN 层。
+
+对于编译过程：triton->ttir->ttadapterir->(中间转换阶段HFusion)->HIVM IR->优化后的HIVM IR->kernel.o，NPUBIN,libkernel.so
+
+TTIR				.ttir.mlir					前端IR
+TTAdapter IR		.ttadapter.mlir			后端适配 IR
+HIVM IR				.module.hivm.opt.mlir	硬件相关 IR
+kernel.o				.kernel.o
+.npuir.mlir 实际上是 HIVM 阶段的调试输出，并不是一个独立的 NPUIR 编译阶段
+
+目前可以根据ir的时间获取的先后可以分成三组模型：
+M1	TTIR							前端编译完成
+M2	TTIR + TTAdapter IR				后端适配完成
+M3	TTIR + TTAdapter IR + 优化后HIVM IR	HIVM 优化完成
+1.Triton 前端会对这个 Kernel 进行解析，生成 TTIR。
+2.Triton-Ascend里面的ttir_to_linalg的pass序列，将ttir转成了ttadapterir
+3.ttadapterir->HFusion IR->HIVM IR，经过一系列的pass序列，最后通过convert-hfusion-to-hivm来进行了转换
+4.HIVM IR -> 优化后的 HIVM IR,HIVM 转换完成后，还会继续执行一系列pass优化
+5.最后生成一些二进制的文件，kernel.o（	编译生成的目标文件），.npubin（Triton 后端注册的最终编译输出），libkernel.so（共享库）
+
+
+对于profiling：AI Core 利用率，AI Vector Core 利用率，HBM 和 LLC，NPU Memory
+
+AI Core 利用率
+mac_ratio	MAC 单元利用率
+scalar_ratio	Scalar 利用率
+mte1_ratio	MTE1 利用率
+mte2_ratio	MTE2 利用率
+fixpipe_ratio	Fixpipe 利用率
+icache_miss_rate	指令缓存未命中率
+
+AI Vector Core 利用率
+vec_ratio	Vector 利用率
+mac_ratio	MAC 利用率
+scalar_ratio	Scalar 利用率
+mte1_ratio	MTE1 利用率
+mte2_ratio	MTE2 利用率
+mte3_ratio	MTE3 利用率
+icache_miss_rate	指令缓存未命中率
+memory_bound	内存受限指标
+
+HBM 和 LLC
+Read(MB/s)	HBM 读取带宽
+Write(MB/s)	HBM 写入带宽
+Hit Rate(%)	LLC 命中率
+Throughput(MB/s)	LLC 吞吐量
+Mode	read / write	用于区分读写
+
+NPU Memory
+ddr(KB)	DDR 占用
+hbm(KB)	HBM 占用
+memory(KB)	内存占用	
+timestamp(us)	采样时间
+
+
+先实现一个小规模的验证，就是验证profiling对最后的实验验证是否能有用，采取的profiling的指标是：
+aiv_time
+aiv_vec_time
+aiv_mte2_time
+aiv_mte3_time
+
+对于训练数据，我们可以将不同的算子的实现构建成一个训练数据吗，还是必须是同一个算子的呢。
+我们的kernel如何接入到深度学习模型整个编译过程中呢，他们做的张量程序优化可以解释，我这个呢。
+在进行模型的训练的时候，可以在pair的的验证的时候加上一个阈值，这样结果可以更加的显著。
+
+数据集目标：
+每一条记录应该包括：Operator，Workload，kernel，IR，profiling，runtime
+目前暂时定下来，100个算子，5个workload，每个workload有50-60个kernel（TritonBench、现有算子库）
+数据扩充的主要来源：TritonBench和FlagGems
+数据集的确认，我们需要的数据集到底应该是怎么样的，需不需要给每个算子设计不同的kernel实现。
+然后数据可以采集从不同的硬件平台上，Ascend 910B，NVIDIA A100，NVIDIA H100
+makora-ai/triton-gpu-latency，这个上面有50多万个triton的GPUkernel以及相关的kernel的运行时间
+所以对于我的数据，我们的数据来源是不是就不是很清楚，我们不是从真实的大模型训练和推理任务中来提取的，也没有对应的输入配置
+对于数据集我现在有两个方向，一个是直接收集推理框架里面profiling出来的具有瓶颈的算子，另一个是使用kernelbench里面的神经网络，然后做算子的融合以及优化
+
+baseline的确定：
+可以将我们的模型集成到某个编译优化的框架里面。
+Triton 原生 Autotune，Triton Autotune + 自定义性能预测模型
+官方的costModel是预测kernel的具体的运行时间吗，里面具体是使用 来实现的，
+那我们能不能做一个和TVM一样的可以生成大量的候选的模块，从离线性能排序扩展成完整的自动调优系统
+在升腾上，可以和官方的costModel来进行对比；在GPU上有专门做triton的costModel的，用的是XGBossting，论文报告的 MAPE 约为 10%，并且：预测排名第一的候选，可以达到真实最优候选约 80% 的性能；预测排名前 50 的候选，可以达到真实最优候选 95% 以上的性能。
+PyTorch 参考实现， Triton-Ascend 实现，进化算法优化后的 Kernel
+
+
+指标：
+性能指标有加速比，几何加速比，top-k,spearman,肯德尔相关系数
+成本指标
+性能和成本指标

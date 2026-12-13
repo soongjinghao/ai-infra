@@ -1,0 +1,296 @@
+(() => {
+    const TARGET_ENV = "DevEnv_317995";
+    const RETRY_INTERVAL = 15000;
+
+    if (window.__hidevAutoStartTimer) {
+        clearInterval(window.__hidevAutoStartTimer);
+        window.__hidevAutoStartTimer = null;
+    }
+
+    window.__confirmPending = null;
+
+    function isVisible(el) {
+        if (!el) return false;
+
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+
+        return (
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            rect.width > 0 &&
+            rect.height > 0
+        );
+    }
+
+    function findExactText(text, root = document) {
+        const els = [...root.querySelectorAll("*")];
+
+        return els.find(el =>
+            isVisible(el) &&
+            el.children.length === 0 &&
+            (el.textContent || "").trim() === text
+        ) || null;
+    }
+
+    function findClickableByText(text, root = document) {
+        // 第一优先级：真正的 button
+        const button = [...root.querySelectorAll("button")].find(el =>
+            isVisible(el) &&
+            (el.innerText || "").trim() === text
+        );
+
+        if (button) return button;
+
+        // 第二优先级：a / role=button
+        const clickable = [
+            ...root.querySelectorAll('a, [role="button"]')
+        ].find(el =>
+            isVisible(el) &&
+            (el.innerText || "").trim() === text
+        );
+
+        if (clickable) return clickable;
+
+        // 最后才找文字节点的可点击父元素
+        const textEl = findExactText(text, root);
+
+        return textEl?.closest(
+            'button, a, [role="button"]'
+        ) || textEl;
+    }
+
+    function findEnvironmentRow() {
+        const envEl = findExactText(TARGET_ENV);
+
+        if (!envEl) {
+            console.log(`❌ 没找到环境：${TARGET_ENV}`);
+            return null;
+        }
+
+        let current = envEl;
+
+        for (let i = 0; i < 12 && current; i++) {
+            const text =
+                (current.innerText || "").replace(/\s+/g, " ");
+
+            if (
+                text.includes(TARGET_ENV) &&
+                (
+                    text.includes("开机") ||
+                    text.includes("连接") ||
+                    text.includes("已关机") ||
+                    text.includes("开机中") ||
+                    text.includes("运行中")
+                )
+            ) {
+                console.log("✅ 找到环境整行：", current);
+                console.log("📋 行内容：", text);
+                return current;
+            }
+
+            current = current.parentElement;
+        }
+
+        console.log("⚠️ 找到环境名称，但没定位到整行");
+        return null;
+    }
+
+    // ==================================================
+    // 确认开机弹窗
+    // ==================================================
+    function handleConfirmStartDialog() {
+        const pageText = document.body.innerText || "";
+
+        if (
+            !pageText.includes("确认开机") &&
+            !pageText.includes("开机后您可通过连接")
+        ) {
+            return false;
+        }
+
+        // 防止短时间重复点击
+        if (
+            window.__confirmPending &&
+            Date.now() - window.__confirmPending < 5000
+        ) {
+            console.log("⏳ 已点击「确定」，等待网站响应...");
+            return true;
+        }
+
+        console.log("🟡 检测到「确认开机」弹窗");
+
+        const confirmBtn = findClickableByText("确定");
+
+        if (!confirmBtn) {
+            console.log("⚠️ 没找到真正的「确定」按钮");
+            return true;
+        }
+
+        console.log("🖱️ 点击「确定」：", confirmBtn);
+
+        window.__confirmPending = Date.now();
+
+        // 只触发一次
+        confirmBtn.click();
+
+        setTimeout(() => {
+            const stillExists =
+                (document.body.innerText || "").includes("确认开机");
+
+            if (!stillExists) {
+                console.log("✅ 「确定」真正生效，弹窗已消失");
+                window.__confirmPending = null;
+            } else {
+                console.log("⚠️ 「确定」点击后弹窗仍存在，继续等待");
+            }
+        }, 1200);
+
+        return true;
+    }
+
+    // ==================================================
+    // 资源调度中弹窗
+    // ==================================================
+    function handleSchedulingDialog() {
+        const pageText = document.body.innerText || "";
+
+        if (!pageText.includes("资源调度中")) {
+            return false;
+        }
+
+        console.log("🚧 检测到「资源调度中」弹窗");
+
+        const closeBtn = findClickableByText("关闭");
+
+        if (!closeBtn) {
+            console.log("⚠️ 没找到「关闭」按钮");
+            return true;
+        }
+
+        console.log("❎ 点击「关闭」");
+        closeBtn.click();
+
+        // 允许下一轮重新点确认
+        window.__confirmPending = null;
+
+        return true;
+    }
+
+    function check() {
+        console.log("");
+        console.log(
+            `[${new Date().toLocaleTimeString()}] 🔍 检查 ${TARGET_ENV}`
+        );
+
+        // 1. 优先处理确认开机
+        if (handleConfirmStartDialog()) {
+            return;
+        }
+
+        // 2. 处理资源不足
+        if (handleSchedulingDialog()) {
+            return;
+        }
+
+        // 3. 查找环境
+        const row = findEnvironmentRow();
+
+        if (!row) return;
+
+        const rowText =
+            (row.innerText || "").replace(/\s+/g, " ");
+
+        // 4. 已经成功
+        if (
+            rowText.includes("运行中") ||
+            rowText.includes("已开机")
+        ) {
+            console.log("🎉 环境启动成功，停止重试！");
+
+            clearInterval(window.__hidevAutoStartTimer);
+            window.__hidevAutoStartTimer = null;
+
+            try {
+                if (
+                    "Notification" in window &&
+                    Notification.permission === "granted"
+                ) {
+                    new Notification("HiDevLab", {
+                        body: `${TARGET_ENV} 已启动成功`
+                    });
+                }
+            } catch {}
+
+            return;
+        }
+
+        // 5. 正在启动
+        if (rowText.includes("开机中")) {
+            console.log("⏳ 当前状态：开机中");
+            return;
+        }
+
+        // 6. 点击开机
+        const startBtn = findClickableByText("开机", row);
+
+        if (!startBtn) {
+            console.log("⚠️ 没找到「开机」按钮");
+            return;
+        }
+
+        if (
+            startBtn.disabled ||
+            startBtn.getAttribute("aria-disabled") === "true"
+        ) {
+            console.log("⏳ 「开机」按钮当前不可点击");
+            return;
+        }
+
+        console.log("🚀 点击「开机」");
+        startBtn.click();
+
+        // 开机确认框一般很快出现，不等15秒
+        setTimeout(() => {
+            handleConfirmStartDialog();
+        }, 800);
+    }
+
+    console.log(`
+=====================================
+🚀 HiDevLab 自动开机脚本已启动
+目标环境：${TARGET_ENV}
+重试间隔：${RETRY_INTERVAL / 1000} 秒
+
+流程：
+开机 → 确定 → 资源调度
+资源不足 → 关闭 → 再次开机
+成功 → 自动停止
+=====================================
+`);
+
+    try {
+        if (
+            "Notification" in window &&
+            Notification.permission === "default"
+        ) {
+            Notification.requestPermission();
+        }
+    } catch {}
+
+    // 马上运行一次
+    check();
+
+    // 每15秒再检查
+    window.__hidevAutoStartTimer =
+        setInterval(check, RETRY_INTERVAL);
+
+    window.stopHiDevAutoStart = () => {
+        if (window.__hidevAutoStartTimer) {
+            clearInterval(window.__hidevAutoStartTimer);
+            window.__hidevAutoStartTimer = null;
+        }
+
+        console.log("🛑 自动开机脚本已停止");
+    };
+})();

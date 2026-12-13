@@ -1,0 +1,7 @@
+1. Accurate Latency Predictor for Triton-Based GPU Kernels with PTX Features and XGBoost
+2. TTX: Towards Autotuning Triton Kernels via Latency Prediction with XGBoost
+
+
+
+Triton-Ascend 官方文档已经提供 Cost Model 接口示例，Triton Kernel → TTIR → costmodel_bench → 不同配置的预测延迟
+先确定原生 Triton 上的 XGBoost、MLP、GNN 和官方 CostModel 四条对比路线。
