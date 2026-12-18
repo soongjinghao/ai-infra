@@ -2,7 +2,7 @@
 你去看看怎么用RSI来改进搜索算法这个工作
 目前很多代码的搜索算法仍然是人工设计的（MCTS、evolutionary search、beam search 和 multi-armed bandit）
 能不能让大模型如何改进搜索算法本身
-系统可以不断调整 cost model、搜索空间、优化策略选择和 profiling budget allocation，并利用过去的优化任务提高未来任务的搜索效率
+系统可以不断调整 cost model、搜索空间、优化策略选择和 profiling budget allocation，并利用过去的优化任务提高未来任务的搜索效率。
 
 AccelOpt：
 广泛探索优化空间，才能得到高效 Kernel，使用agent对kernel进行优化，本质上就是一个搜索的问题。
