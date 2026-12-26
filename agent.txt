@@ -7,7 +7,7 @@
 AccelOpt：
 广泛探索优化空间，才能得到高效 Kernel，使用agent对kernel进行优化，本质上就是一个搜索的问题。
 对于新兴 AI 加速器，这一挑战更加突出：它们的架构可能与 GPU 有显著差异，Kernel 开发者缺乏性能直觉，也缺少成熟的优化启发式。
-这篇文章里写kernel的语言是NKI。
+这篇文章里写kernel的语言是NKI
 再npu上面进行的相关工作：GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning（ICLR 2026）
 以前大家认为 LLM 生成 GPU Kernel 比较容易，是因为 CUDA、Triton 生态比较成熟，有大量开源代码和训练数据。
 做一个agent也可以自己构建一个数据集做为benchmark，然后可以给你的数据集里面的算子计算理论上的峰值。这样不仅可以比较相对于初始 Kernel 的加速比，还能够分析系统在整个 Kernel 优化空间中的位置。
